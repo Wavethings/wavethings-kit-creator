@@ -23,6 +23,7 @@ All notable changes to this project are documented here. Format based on
   system fonts. Nothing is loaded from the internet.
 
 ### Fixed
+- CI: the tests job failed on Python 3.9 because `ubuntu-latest` is now Ubuntu 26.04, which has no 3.9. The Linux job is pinned to `ubuntu-24.04`, and `checkout`/`setup-python` were updated to their Node 24 versions.
 - Presets did not store which folders were marked "Pack", so a Pack folder came back as a normal one
   after loading a preset. They are stored now.
 
