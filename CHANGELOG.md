@@ -3,6 +3,29 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] - 2026-11-08
+
+### Changed
+- **New interface design.** Three columns (Folders · Pads · Output), a header with the theme (Dark,
+  Light, Classic MPC, with the colors of the new design) and language switches, a status bar at the
+  bottom, and Options, keyword groups and the color palette as windows. Presets now sit at the top of
+  the Folders column. Everything that worked in 1.15.x is still there.
+- **Choke is now set on each pad** (a selector on every assigned pad, 1-32 or none). The choke selector
+  on the folder list is gone. States and presets saved with a folder choke are converted when loaded:
+  the folder's choke moves onto each of its pads, unless the pad already had its own.
+- Play and lock buttons are on every assigned pad: pressing either picks a sample first when the pad
+  has no preview yet.
+- Options: the long-sample note and the choke/hard-link/key texts were rewritten to say exactly what
+  the app does. **Long samples are never cut** (any sample over 300,000 frames gets its real end) is
+  always on, with or without Warp, so it is shown as a note, not as a checkbox. The text that said
+  Warp was needed for that was wrong.
+- Fonts: the design's Inter / Space Grotesk / JetBrains Mono are used when installed; otherwise the
+  system fonts. Nothing is loaded from the internet.
+
+### Fixed
+- Presets did not store which folders were marked "Pack", so a Pack folder came back as a normal one
+  after loading a preset. They are stored now.
+
 ## [1.15.1] - 2026-10-24
 
 ### Fixed

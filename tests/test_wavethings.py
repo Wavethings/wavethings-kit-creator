@@ -1784,3 +1784,58 @@ class DesktopApp(unittest.TestCase):
             self.assertEqual(gui.pick("folder", "es"), ("/z/Pack", None))
         finally:
             gui.PICKER = None
+
+
+class InterfaceDesign(unittest.TestCase):
+    """The page's markup must match what the app really does (a checkbox that the server never reads,
+    or an element the script looks for and the HTML lacks, would silently do nothing)."""
+    page = gui.PAGE
+    html, script = page.split("<script>", 1)
+
+    def test_every_element_the_script_looks_up_exists(self):
+        used = set(re.findall(r'\$\("(\w+)"\)', self.script))
+        have = set(re.findall(r'\bid="(\w+)"', self.html))
+        self.assertFalse(used - have, used - have)
+
+    def test_every_option_checkbox_is_read_by_the_server(self):
+        server = __import__("inspect").getsource(gui.run_job) + __import__("inspect").getsource(gui.build_job_pads)
+        boxes = set(re.findall(r'<input type="checkbox" id="(\w+)"', self.html))
+        client_only = {"mix", "matchKeyOn"}        # the pad-click mode, and the on/off of the key (stored in matchKey)
+        for b in boxes - client_only:
+            self.assertIn(f'"{b}"', server, f"the checkbox {b} does nothing on the server")
+        self.assertIn("flatOutput", boxes)
+        self.assertIn("padNumbering", boxes)
+        for gone in ("oneFolder", "longLoops"):    # options that never existed in the engine
+            self.assertNotIn(gone, self.page)
+
+    def test_long_samples_are_cut_to_their_end_with_or_without_warp(self):
+        # what the Options note says ("always, with or without Warp") is what build_xpm does
+        tpl = kc.default_template()
+        for warp in (False, True):
+            xml = kc.build_xpm(tpl, "k", {1: "a"}, True, None, {1: {"frames": 500000, **({"bpm": 120} if warp else {})}})
+            self.assertEqual(re.search(r"<SampleEnd>(\d+)</SampleEnd>", xml.split('<Instrument number="1">')[1]).group(1), "500000")
+
+    def test_pad_numbers_are_three_digits(self):
+        self.assertEqual(list(kc.unique_stems({5: Path("/x/Kick.wav")}, True).values()), ["005_Kick"])
+
+    def test_the_folder_list_has_no_choke_but_every_pad_does(self):
+        self.assertNotIn("setMute", self.page)
+        self.assertIn('class="pchoke', self.script)
+        self.assertIn("setPadChoke(", self.script)
+
+    def test_three_themes_and_two_languages_use_the_design_colors(self):
+        for theme, colors in {"dark": ("#0D0E11", "#FF7A1A"), "light": ("#ECEEF2", "#D9480F"), "mpc": ("#CFC8B6", "#B3122B")}.items():
+            rule = re.search(r"html\[data-theme=%s\]\{(.*?)\}" % theme, self.html, re.S) or re.search(r":root,html\[data-theme=%s\]\{(.*?)\}" % theme, self.html, re.S)
+            for c in colors:
+                self.assertIn(c, rule.group(1), (theme, c))
+        self.assertIn('id="themeSeg"', self.html)
+        self.assertIn('id="langSeg"', self.html)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_folder_choke_moves_onto_its_pads(self):
+        fn = re.search(r"// older states.*?function migrateChoke\(\)\{.*?delete f\.mute\}\n", self.script, re.S).group(0)
+        js = ("const entryId=e=>typeof e==='string'?e:e.id;const S={folders:[{id:'a',mute:2},{id:'b',mute:0},{id:'c',mute:3}],"
+              "padmap:{1:['a'],2:[{id:'a',group:'Hat'}],3:['b'],4:['c'],5:['c']},padChoke:{4:0,5:9}};"
+              + fn + "migrateChoke();console.log(JSON.stringify([S.padChoke,S.folders.map(f=>f.mute)]))")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [{"1": 2, "2": 2, "5": 9}, [None, None, None]])

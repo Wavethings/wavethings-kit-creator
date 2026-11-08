@@ -24,12 +24,12 @@ kits as you want, each with different random samples.
   each) and then a random sample from it.
 - Add many folders at once (⌘-click, or a parent folder to add all its subfolders).
 - 8 banks (A–H, 128 pads) with **copy bank → another bank / all banks**.
-- **Mute groups (choke)** per folder, e.g. closed + open hi-hat.
+- **Mute groups (choke)** on every pad, e.g. closed + open hi-hat.
 - **Presets**: save and recall your folders, pad assignments, choke groups and colors.
 - **Filter by key**: detects the root note in file names (e.g. "Bass_C1", "Synth_Dm") and keeps every kit in one key, fixed or random per kit; folders without a detected key are unaffected.
-- **Pack / keyword mode**: point at one big sample pack and assign pads a keyword group from a dropdown (e.g. "Kick") instead of a whole folder. A sample belongs to a group by its **subfolder names and its file name** ("Drum - Kick - One Shots/…", "Kick 01.wav"), and a keyword written with a dash, like `-loop`, is an **exclusion**, so one-shot groups never pick loops. Default groups: Kick, Snare, Clap, Closed Hihat, Open Hihat, Percusion, Melodic (with subgroups Bass, Lead, Pluck, Chord, Stab, Pad, Arp, Keys, Acid), FX, Fill, Vocal, Loop (with Loop Drums, Loop Bass, Loop Synth, Loop Vocal, Loop FX). A `+word` keyword is a requirement (`+loop, bass`). The groups live in an editable text file, `keyword_groups.txt`, in the app's settings folder — edit it inside the app with "✎ Edit keyword groups" (add, rename, reorder, live sample counts) or as plain text. A folder used this way is always scanned into its subfolders, regardless of the "include subfolders" setting.
-- **Themes and pad look**: Dark, Light and Classic MPC themes (selector in the header, remembered between launches) and pads with volume and shadow.
-- **Choke per pad**: a "C" badge on each pad sets its mute group (1–32, or none), so Closed/Open Hihat taken from one Pack folder can cut each other off. Saved in presets.
+- **Pack / keyword mode**: point at one big sample pack and assign pads a keyword group from a dropdown (e.g. "Kick") instead of a whole folder. A sample belongs to a group by its **subfolder names and its file name** ("Drum - Kick - One Shots/…", "Kick 01.wav"), and a keyword written with a dash, like `-loop`, is an **exclusion**, so one-shot groups never pick loops. Default groups: Kick, Snare, Clap, Closed Hihat, Open Hihat, Percusion, Melodic (with subgroups Bass, Lead, Pluck, Chord, Stab, Pad, Arp, Keys, Acid), FX, Fill, Vocal, Loop (with Loop Drums, Loop Bass, Loop Synth, Loop Vocal, Loop FX). A `+word` keyword is a requirement (`+loop, bass`). The groups live in an editable text file, `keyword_groups.txt`, in the app's settings folder — edit it inside the app with "Edit keyword groups" (add, rename, reorder, live sample counts) or as plain text. A folder used this way is always scanned into its subfolders, regardless of the "include subfolders" setting.
+- **Interface**: three columns (Folders · Pads · Output), a header with theme (Dark, Light, Classic MPC) and language, a status bar, and Options, keyword groups and the color palette as windows. Theme and language are remembered between launches.
+- **Choke per pad**: every assigned pad has its own choke selector (1–32, or none), so Closed/Open Hihat taken from one Pack folder can cut each other off. There is no choke on the folder list any more; presets and sessions saved with a folder choke move it onto that folder's pads when loaded. Saved in presets.
 - **Long loops, Warp and key correction**: long samples keep their real end; names with a tempo ("128bpm") get Warp on automatically; with "Filter by key", samples in another key can be transposed to the kit's key.
 - **Preview, lock and layouts**: listen to each pad's sample (▶), re-roll it (🎲) or lock it (🔒) to keep it in every generated kit; one-click pad layouts for a Pack folder; optional volume evening; your settings are remembered between launches.
 - **All kits and samples in one folder** (option): instead of a folder per kit, every `.xpm` and all samples go straight into the output folder — easier to browse on the MPC, whose file browser can filter to show only kits. Identical samples are shared between kits; nothing existing is overwritten. Command line: `--flat` (config: `"flat_output": true`).
@@ -86,7 +86,7 @@ Each kit is a folder containing the `.xpm` and its samples. Copy the kit folders
 computer's MPC library) and load the `.xpm` as a drum program.
 
 ## Known limits
-- Only a pad's first folder decides its color and mute group.
+- Only a pad's first folder decides its color. The choke is set on each pad.
 - The color palette is the MPC's own 25 pad colors. Use *Import colors from an .xpm* to add others from a
   program you colored on your MPC (classic format or the one saved by MPC 3.x).
 - Audio formats: `.wav`, `.aif`, `.aiff`.
@@ -117,12 +117,12 @@ pulsas los pads y obtienes tantos kits como quieras, cada uno con muestras aleat
   para todas) y luego una muestra de ella.
 - Añade muchas carpetas a la vez (⌘-clic, o una carpeta madre para añadir todas sus subcarpetas).
 - 8 bancos (A–H, 128 pads) con **copia de banco → otro banco / todos**.
-- **Grupos de choque (choke)** por carpeta, p. ej. hi-hat cerrado y abierto.
+- **Grupos de choque (choke)** en cada pad, p. ej. hi-hat cerrado y abierto.
 - **Presets**: guarda y recupera tus carpetas, asignaciones de pads, grupos de choque y colores.
 - **Filtro por tonalidad**: detecta la nota raíz en los nombres de archivo (p. ej. "Bass_C1", "Synth_Dm") y mantiene cada kit en una sola tonalidad, fija o al azar por kit; las carpetas sin tonalidad detectada no se ven afectadas.
-- **Modo Pack / palabra clave**: señala un pack grande y asigna a cada pad un grupo de palabras clave (p. ej. «Kick») desde un desplegable, en vez de una carpeta entera. Una muestra pertenece a un grupo por el **nombre de sus subcarpetas y por el nombre del archivo** («Drum - Kick - One Shots/…», «Kick 01.wav»), y una palabra con guion, como `-loop`, es una **exclusión**, así los grupos de one-shots nunca cogen loops. Grupos por defecto: Kick, Snare, Clap, Closed Hihat, Open Hihat, Percusion, Melodic (con subgrupos Bass, Lead, Pluck, Chord, Stab, Pad, Arp, Keys, Acid), FX, Fill, Vocal, Loop (con Loop Drums, Loop Bass, Loop Synth, Loop Vocal, Loop FX). Una palabra `+palabra` es obligatoria (`+loop, bass`). Los grupos se guardan en un archivo de texto editable, `keyword_groups.txt`, en la carpeta de configuración de la app — se edita dentro de la app con «✎ Editar grupos de palabras clave» (añadir, renombrar, reordenar, con recuento de muestras en vivo) o como texto plano. Una carpeta usada así siempre se escanea con sus subcarpetas, sin importar la casilla «Incluir subcarpetas».
-- **Temas y aspecto de los pads**: temas Oscuro, Claro y MPC clásico (selector en la cabecera, se recuerda entre sesiones) y pads con volumen y sombra.
-- **Choke por pad**: una insignia «C» en cada pad fija su grupo de silencio (1–32, o ninguno), así el Closed/Open Hihat de un mismo Pack pueden cortarse entre sí. Se guarda en los presets.
+- **Modo Pack / palabra clave**: señala un pack grande y asigna a cada pad un grupo de palabras clave (p. ej. «Kick») desde un desplegable, en vez de una carpeta entera. Una muestra pertenece a un grupo por el **nombre de sus subcarpetas y por el nombre del archivo** («Drum - Kick - One Shots/…», «Kick 01.wav»), y una palabra con guion, como `-loop`, es una **exclusión**, así los grupos de one-shots nunca cogen loops. Grupos por defecto: Kick, Snare, Clap, Closed Hihat, Open Hihat, Percusion, Melodic (con subgrupos Bass, Lead, Pluck, Chord, Stab, Pad, Arp, Keys, Acid), FX, Fill, Vocal, Loop (con Loop Drums, Loop Bass, Loop Synth, Loop Vocal, Loop FX). Una palabra `+palabra` es obligatoria (`+loop, bass`). Los grupos se guardan en un archivo de texto editable, `keyword_groups.txt`, en la carpeta de configuración de la app — se edita dentro de la app con «Editar grupos de palabras clave» (añadir, renombrar, reordenar, con recuento de muestras en vivo) o como texto plano. Una carpeta usada así siempre se escanea con sus subcarpetas, sin importar la casilla «Incluir subcarpetas».
+- **Interfaz**: tres columnas (Carpetas · Pads · Salida), cabecera con tema (Oscuro, Claro, MPC clásico) e idioma, barra de estado, y Opciones, grupos de palabras clave y paleta de color como ventanas. El tema y el idioma se recuerdan entre sesiones.
+- **Choke por pad**: cada pad asignado tiene su propio selector de choke (1–32, o ninguno), así el Closed/Open Hihat de un mismo Pack pueden cortarse entre sí. Ya no hay choke en la lista de carpetas; los presets y sesiones guardados con choke de carpeta lo pasan a los pads de esa carpeta al cargarse. Se guarda en los presets.
 - **Loops largos, Warp y corrección de tonalidad**: los samples largos conservan su final real; los nombres con tempo («128bpm») activan Warp automáticamente; con «Filtrar por tonalidad», los samples de otra tonalidad se pueden transponer a la del kit.
 - **Previsualización, bloqueo y disposiciones**: escucha la muestra de cada pad (▶), cámbiala (🎲) o bloquéala (🔒) para conservarla en todos los kits generados; disposiciones de pads con un clic para una carpeta Pack; igualado de volumen opcional; tus ajustes se recuerdan entre sesiones.
 - **Todos los kits y samples en una sola carpeta** (opción): en vez de una carpeta por kit, todos los `.xpm` y los samples van directamente a la carpeta de salida — más cómodo en la MPC, cuyo navegador puede filtrar para mostrar solo kits. Los samples idénticos se comparten entre kits y no se sobrescribe nada. Línea de comandos: `--flat` (config: `"flat_output": true`).
@@ -178,7 +178,7 @@ Cada kit es una carpeta con el `.xpm` y sus samples. Copia las carpetas de kits 
 biblioteca de MPC de tu ordenador) y carga el `.xpm` como programa de batería.
 
 ## Límites conocidos
-- Solo la primera carpeta de un pad decide su color y su grupo de choque.
+- Solo la primera carpeta de un pad decide su color. El choke se fija en cada pad.
 - La paleta de colores son los 25 colores de pad propios de la MPC. Usa *Importar colores de un .xpm* para añadir
   otros desde un programa que hayas coloreado en tu MPC (formato clásico o el que guarda la MPC 3.x).
 - Formatos de audio: `.wav`, `.aif`, `.aiff`.
