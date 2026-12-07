@@ -13,6 +13,9 @@ _DATA = tempfile.mkdtemp()
 os.environ["KITCREATOR_DATA"] = _DATA          # keep the GUI's settings out of the repo
 import mpc_kit_creator as kc                   # noqa: E402
 import kit_creator_gui as gui                  # noqa: E402
+import mpc_send                                # noqa: E402
+
+kc.LANG = "en"          # the tests read the English texts, whatever language the computer is set to
 
 
 def make_wav(path, frames=200):
@@ -181,7 +184,7 @@ class Languages(unittest.TestCase):
     def test_engine_messages_match_between_languages(self):
         self.assertEqual(set(kc.MSG["en"]), set(kc.MSG["es"]))
         for k in kc.MSG["en"]:
-            kw = dict(folder="f", n=1, name="k", out="o", max=1, bad=[], tpl="t", cwd="c", key="C", pads="1, 2", pad=1, group="g", why="w", linked=1, copied=1, warp=1, tuned=1, long=1, notempo=1, lo=0.5, hi=1.5)
+            kw = dict(folder="f", n=1, name="k", out="o", max=1, bad=[], tpl="t", cwd="c", key="C", pads="1, 2", pad=1, group="g", why="w", linked=1, copied=1, warp=1, tuned=1, long=1, notempo=1, lo=0.5, hi=1.5, drive="d", dest="k", files=3, mb=1.5, file="f.wav", sent=1, skipped=0)
             if k != "h_name":
                 kc.MSG["en"][k].format(**kw)
                 kc.MSG["es"][k].format(**kw)
@@ -949,9 +952,166 @@ class CommandLine(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("Zx", r.stderr)
 
+class FakeSFTP:
+    """A stand-in for paramiko's SFTPClient that keeps the 'MPC' in a local folder."""
+    def __init__(self, root, drives=("nvme",)):
+        self.root = Path(root)
+        for d in drives:
+            (self.root / "media" / d).mkdir(parents=True, exist_ok=True)
+        self.puts = []
 
-if __name__ == "__main__":
-    unittest.main()
+    def _p(self, path):
+        return self.root / path.lstrip("/")
+
+    def listdir_attr(self, path):
+        if not self._p(path).is_dir():
+            raise IOError("no such dir")
+        import types
+        return [types.SimpleNamespace(filename=c.name, st_mode=c.stat().st_mode) for c in self._p(path).iterdir()]
+
+    def stat(self, path):
+        if not self._p(path).exists():
+            raise IOError("no such file")
+        return self._p(path).stat()
+
+    def mkdir(self, path):
+        self._p(path).mkdir()
+
+    def put(self, local, remote):
+        self.puts.append(remote)
+        shutil.copyfile(local, self._p(remote))
+
+    def posix_rename(self, a, b):
+        os.replace(self._p(a), self._p(b))
+
+
+class SendToMpc(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.mpc = FakeSFTP(self.tmp / "mpc")
+        src = self.tmp / "src"
+        src.mkdir()
+        for i in range(1, 3):
+            (src / f"K{i}.wav").write_bytes(b"x" * (10 * i))
+        self.pads = {1: [src]}
+
+    def make(self, flat=False, n=2, name="Kit {n}"):
+        out = self.tmp / ("out_flat" if flat else "out")
+        return kc.generate_kits(kc.default_template(), out, n, name, self.pads, flat_output=flat,
+                                log=lambda *_: None, seed=1)
+
+    def test_generate_kits_returns_what_it_wrote(self):
+        kits = self.make()
+        self.assertEqual([k["name"] for k in kits], ["Kit 1", "Kit 2"])
+        for k in kits:
+            self.assertTrue(k["xpm"].is_file())
+            self.assertTrue(k["files"] and all(f.is_file() for f in k["files"]))
+
+    def test_clean_dest_cannot_leave_the_drive(self):
+        self.assertEqual(mpc_send.clean_dest("../../etc/./Kits//My:Kits/"), ["etc", "Kits", "MyKits"])
+        self.assertEqual(mpc_send.clean_dest(""), [])
+        self.assertEqual(mpc_send.clean_drive("../x"), "")
+        self.assertEqual(mpc_send.clean_drive("nvme"), "nvme")
+        self.assertTrue(mpc_send.valid_host("192.168.1.50") and mpc_send.valid_host("mpc.local"))
+        self.assertFalse(mpc_send.valid_host("") or mpc_send.valid_host("a b") or mpc_send.valid_host("-oProxy"))
+
+    def test_list_drives(self):
+        self.assertEqual(mpc_send.list_drives(FakeSFTP(self.tmp / "m2", ("nvme", "SD"))), ["SD", "nvme"])
+        with self.assertRaises(mpc_send.SendError) as cm:
+            mpc_send.list_drives(FakeSFTP(self.tmp / "m3", ()))
+        self.assertEqual(cm.exception.code, "nodrive")
+
+    def test_sends_each_kit_in_its_own_folder_and_never_overwrites(self):
+        kits = self.make()
+        logs = []
+        self.assertEqual(mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", log=logs.append), (2, 0))
+        base = self.tmp / "mpc/media/nvme/Kits"
+        for k in kits:
+            self.assertTrue((base / k["name"] / f"{k['name']}.xpm").is_file())
+            for f in k["files"]:
+                self.assertEqual((base / k["name"] / f.name).read_bytes(), f.read_bytes())
+        self.assertFalse(list(base.rglob("*.part")))
+        self.mpc.puts.clear()
+        self.assertEqual(mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", log=logs.append), (0, 2))
+        self.assertEqual(self.mpc.puts, [])
+
+    def test_an_interrupted_kit_is_completed_next_time(self):
+        kits = self.make(n=1)
+        k = kits[0]
+        mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", log=lambda *_: None)
+        kit_dir = self.tmp / "mpc/media/nvme/Kits" / k["name"]
+        (kit_dir / f"{k['name']}.xpm").unlink()
+        victim = kit_dir / k["files"][0].name
+        victim.write_bytes(b"")
+        self.assertEqual(mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", log=lambda *_: None), (1, 0))
+        self.assertEqual(victim.read_bytes(), k["files"][0].read_bytes())
+
+    def test_flat_mode_shares_samples_and_skips_a_clash(self):
+        kits = self.make(flat=True)
+        base = self.tmp / "mpc/media/nvme/Kits"
+        self.assertEqual(mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", flat=True, log=lambda *_: None), (2, 0))
+        self.assertTrue((base / "Kit 1.xpm").is_file() and (base / "Kit 2.xpm").is_file())
+        (base / "Kit 2.xpm").unlink()
+        clash = base / kits[1]["files"][0].name
+        clash.write_bytes(b"different size!!")
+        logs = []
+        self.assertEqual(mpc_send.send_kits(self.mpc, kits, "nvme", "Kits", flat=True, log=logs.append), (0, 2))
+        self.assertEqual(clash.read_bytes(), b"different size!!")           # not overwritten
+        self.assertFalse((base / "Kit 2.xpm").exists())
+
+    def test_unknown_drive_is_refused(self):
+        with self.assertRaises(mpc_send.SendError) as cm:
+            mpc_send.send_kits(self.mpc, self.make(n=1), "../..", "Kits", log=lambda *_: None)
+        self.assertEqual(cm.exception.code, "nodrive")
+        with self.assertRaises(mpc_send.SendError):
+            mpc_send.send_kits(self.mpc, self.make(n=1), "SD", "Kits", log=lambda *_: None)
+
+    def test_connect_errors_are_translated(self):
+        with self.assertRaises(mpc_send.SendError) as cm:
+            mpc_send.connect("bad host")
+        self.assertEqual(cm.exception.code, "host")
+        with mock.patch("socket.create_connection", side_effect=OSError(113, "No route to host")):
+            with mock.patch.dict(sys.modules, {"paramiko": mock.MagicMock()}):
+                with self.assertRaises(mpc_send.SendError) as cm:
+                    mpc_send.connect("192.168.1.50")
+        self.assertEqual(cm.exception.code, "unreachable")
+        with mock.patch.dict(sys.modules, {"paramiko": None}):
+            with self.assertRaises(mpc_send.SendError) as cm:
+                mpc_send.connect("192.168.1.50")
+        self.assertEqual(cm.exception.code, "nolib")
+        for lang in ("en", "es"):
+            kc.LANG = lang
+            for code in ("nolib", "host", "unreachable", "auth", "nodrive", "nokits", "other"):
+                self.assertTrue(mpc_send.SendError(code, "why").text())
+        kc.LANG = "en"
+
+    def test_gui_settings_and_wiring(self):
+        keep = gui.persistent_settings({"mpcHost": "192.168.1.50", "mpcDrive": "nvme", "mpcDest": "Kits",
+                                        "mpcAuto": True, "mpcAuto2": 1})
+        self.assertEqual(keep, {"mpcHost": "192.168.1.50", "mpcDrive": "nvme", "mpcDest": "Kits", "mpcAuto": True})
+        self.assertEqual(gui.persistent_settings({"mpcHost": 5, "mpcAuto": "yes"}), {})
+        for needle in ('"/api/mpc_test"', '"/api/mpc_send"', 'id="mpcSend"', 'id="mpcHost"'):
+            self.assertIn(needle, gui.PAGE if needle.startswith("id") else Path(gui.__file__).read_text(encoding="utf-8"))
+
+    def test_job_sends_automatically_only_when_asked(self):
+        calls = []
+        fake = mock.MagicMock()
+        st = {"lang": "en", "template": "", "output": str(self.tmp / "o"), "kits": 1, "name": "A{n}", "clear": True,
+              "recursive": True, "hardlink": False, "padmap": {}, "folders": [], "mpcHost": "h", "mpcDrive": "nvme"}
+        kits = [{"name": "A1"}]
+        with mock.patch.object(gui, "build_job_pads", return_value=({1: [self.tmp / "src"]}, {}, {})), \
+             mock.patch.object(kc, "generate_kits", return_value=kits), \
+             mock.patch.object(gui, "mpc_send_job", side_effect=lambda *a: calls.append(a)):
+            gui.run_job(dict(st))
+            self.assertEqual((calls, gui.JOB["error"], gui.LAST["kits"]), ([], None, kits))
+            gui.run_job(dict(st, mpcAuto=True))
+            self.assertEqual(len(calls), 1)
+            self.assertIsNone(gui.JOB["error"])
+        with mock.patch.object(gui, "LAST", {"kits": [], "flat": False}):
+            gui.run_send(dict(st))
+            self.assertEqual(gui.JOB["error"], kc.msg("mpc_err_nokits"))
+
 
 
 class FlatOutput(unittest.TestCase):
@@ -1839,3 +1999,7 @@ class InterfaceDesign(unittest.TestCase):
               + fn + "migrateChoke();console.log(JSON.stringify([S.padChoke,S.folders.map(f=>f.mute)]))")
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [{"1": 2, "2": 2, "5": 9}, [None, None, None]])
+
+
+if __name__ == "__main__":
+    unittest.main()

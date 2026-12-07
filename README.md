@@ -69,6 +69,9 @@ system's folder pickers (on Windows they pick one folder at a time; use *Add sub
 Each launch **starts from scratch**: choose a preset or add folders. Presets, keyword groups and colors are kept.
 To run or build it yourself: `pip install -r requirements-desktop.txt && python3 desktop/app.py`.
 
+### Build the app on your Mac (double-click)
+Double-click `Compilar en Mac.command`: it creates its own Python environment, runs the tests, builds the app with PyInstaller, signs it for your Mac and leaves it in the `App` folder (log in `build-mac/compilacion.log`).
+
 ### Make a double-clickable macOS app (needs Python)
     python3 build_app.py
 Drag the generated `Wavethings Kit Creator.app` to Applications. Closing the browser tab quits the app. Run
@@ -84,6 +87,15 @@ or `python3 mpc_kit_creator.py -c config_example.json`. Use `--lang en|es` to fo
 ## Loading kits on the MPC
 Each kit is a folder containing the `.xpm` and its samples. Copy the kit folders to your MPC's storage (or your
 computer's MPC library) and load the `.xpm` as a drum program.
+
+### Send to the MPC over wifi (optional)
+Instead of copying the kits yourself, the interface can upload them straight to the MPC. On the MPC
+(firmware 3.10.1 or later) turn on **Developer Mode** (Preferences > Enhancements, then Enable Enhancements
+and open the Developer Panel); it starts an SSH server. In the "Send to the MPC" panel enter the MPC's IP
+address, press **Test connection**, pick the drive and the folder (for example `Kits`) and send, or tick
+"Send automatically after generating". Needs `pip install paramiko` (the standalone apps include it).
+Developer Mode is experimental and opens the MPC to anyone on your network, so use it on a network you
+trust and switch it off afterwards. Nothing already on the MPC is overwritten.
 
 ## Known limits
 - Only a pad's first folder decides its color. The choke is set on each pad.
@@ -161,6 +173,9 @@ de…* para muchas).
 Cada arranque **empieza desde cero**: elige un preset o añade carpetas. Los presets, los grupos de palabras clave y
 los colores se conservan. Para ejecutarla o compilarla tú: `pip install -r requirements-desktop.txt && python3 desktop/app.py`.
 
+### Compilar la app en tu Mac (doble clic)
+Haz doble clic en `Compilar en Mac.command`: crea su propio entorno de Python, pasa los tests, compila la app con PyInstaller, la firma para tu Mac y la deja en la carpeta `App` (registro en `build-mac/compilacion.log`).
+
 ### App de macOS con doble clic (necesita Python)
     python3 build_app.py
 Arrastra `Wavethings Kit Creator.app` a Aplicaciones. Al cerrar la pestaña del navegador la app se cierra sola. Vuelve
@@ -176,6 +191,15 @@ o `python3 mpc_kit_creator.py -c config_example.json`. `--lang en|es` fuerza el 
 ## Cargar los kits en la MPC
 Cada kit es una carpeta con el `.xpm` y sus samples. Copia las carpetas de kits al almacenamiento de tu MPC (o a la
 biblioteca de MPC de tu ordenador) y carga el `.xpm` como programa de batería.
+
+### Enviar a la MPC por wifi (opcional)
+En vez de copiar los kits a mano, la interfaz puede subirlos directamente a la MPC. En la MPC (firmware 3.10.1
+o superior) activa el **Modo Desarrollador** (Preferences > Enhancements, luego Enable Enhancements y abre el
+Developer Panel); arranca un servidor SSH. En el panel «Enviar a la MPC» escribe la IP de la MPC, pulsa **Probar
+conexión**, elige el disco y la carpeta (por ejemplo `Kits`) y envía, o marca «Enviar automáticamente al
+generar». Requiere `pip install paramiko` (las apps independientes ya lo incluyen). El Modo Desarrollador es
+experimental y deja la MPC abierta a cualquiera de tu red: úsalo en una red de confianza y desactívalo después.
+No se sobrescribe nada de lo que ya hay en la MPC.
 
 ## Límites conocidos
 - Solo la primera carpeta de un pad decide su color. El choke se fija en cada pad.

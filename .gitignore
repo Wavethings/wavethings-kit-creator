@@ -21,3 +21,7 @@ log.txt
 MPC_Kits/
 out/
 kits/
+
+# Mac build output
+build-mac/
+App/

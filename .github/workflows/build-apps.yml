@@ -36,7 +36,7 @@ jobs:
           EXTRA=""
           if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="--osx-bundle-identifier com.wavethings.kitcreator"; fi
           pyinstaller --noconfirm --windowed --name "Wavethings Kit Creator" \
-            --icon assets/icon.png --paths . $EXTRA \
+            --icon assets/icon.png --paths --hidden-import paramiko . $EXTRA \
             desktop/app.py
       - name: Check the built app (macOS)
         if: runner.os == 'macOS'

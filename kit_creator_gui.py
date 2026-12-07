@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import mpc_kit_creator as kc
+import mpc_send
 
 HERE = Path(__file__).resolve().parent
 
@@ -67,7 +68,8 @@ _MPC3_COLORS = [
 DEFAULT_PALETTE = [(n, kc.mpc3_color_to_classic(v), True) for n, v in _MPC3_COLORS] + [
     ("petrol", 0x114F68, True),
 ]
-JOB = {"log": [], "done": True, "error": None}
+JOB = {"log": [], "done": True, "error": None, "progress": None}
+LAST = {"kits": [], "flat": False}     # the kits of the last generation, for sending to the MPC
 
 PROMPTS = {  # native macOS dialog titles
     "en": {"folders": "Choose one or several folders (Cmd-click for several)",
@@ -423,7 +425,8 @@ PICKER = None   # set by the desktop app: a function (kind, lang) -> (path | lis
 # What survives from one launch to the next: the interface choices and the options (everything but
 # the folders, pad assignments, locks and the seed, which start from scratch each time).
 PERSIST_KEYS = ("lang", "theme", "template", "output", "kits", "name", "recursive", "clear", "hardlink",
-                "matchKey", "transposeKey", "padNumbering", "flatOutput", "warpBpm", "padVolume", "matchLevel")
+                "matchKey", "transposeKey", "padNumbering", "flatOutput", "warpBpm", "padVolume", "matchLevel",
+                "mpcHost", "mpcDrive", "mpcDest", "mpcAuto")
 
 
 def persistent_settings(old):
@@ -439,7 +442,7 @@ def persistent_settings(old):
             ok = v in kc.MSG
         elif k == "theme":
             ok = v in THEMES
-        elif k in ("template", "output", "name", "matchKey"):
+        elif k in ("template", "output", "name", "matchKey", "mpcHost", "mpcDrive", "mpcDest"):
             ok = isinstance(v, str) and len(v) < 1000
         elif k == "kits":
             ok = isinstance(v, (int, str)) and not isinstance(v, bool) and len(str(v)) < 6
@@ -530,8 +533,36 @@ def build_job_pads(st, log=lambda m: None):
     return pads, colors, mutes
 
 
+def mpc_send_job(st, kits, flat, log):
+    """Uploads `kits` to the MPC chosen in the state (host, drive, folder)."""
+    JOB["progress"] = [0, len(kits)]
+    transport, sftp = mpc_send.connect(st.get("mpcHost"))
+    try:
+        mpc_send.send_kits(sftp, kits, st.get("mpcDrive"), st.get("mpcDest"), flat=flat, log=log,
+                           progress=lambda d, t: JOB.update(progress=[d, t]))
+    finally:
+        transport.close()
+
+
+def run_send(st):
+    """Sends the kits of the last generation (the 'Send to MPC' button)."""
+    JOB.update(log=[], done=False, error=None, progress=None)
+    log = JOB["log"].append
+    if st.get("lang") in kc.MSG:
+        kc.LANG = st["lang"]
+    try:
+        if not LAST["kits"]:
+            raise mpc_send.SendError("nokits")
+        mpc_send_job(st, LAST["kits"], LAST["flat"], log)
+    except mpc_send.SendError as e:
+        JOB["error"] = e.text()
+    except Exception as e:
+        JOB["error"] = f"{type(e).__name__}: {e}"
+    JOB["done"] = True
+
+
 def run_job(st):
-    JOB.update(log=[], done=False, error=None)
+    JOB.update(log=[], done=False, error=None, progress=None)
     log = JOB["log"].append
     if st.get("lang") in kc.MSG:
         kc.LANG = st["lang"]          # log lines and errors follow the interface language
@@ -543,7 +574,7 @@ def run_job(st):
             raise ValueError(kc.msg("no_pads"))
         seed = int(st["seed"]) if str(st.get("seed", "")).strip() else None
         match_key = st.get("matchKey") or None      # "" (off), "random", or a canonical key
-        kc.generate_kits(template, st["output"], int(st["kits"]), st["name"] or "Kit {n:03d}", pads,
+        kits = kc.generate_kits(template, st["output"], int(st["kits"]), st["name"] or "Kit {n:03d}", pads,
                          colors=colors, clear_others=bool(st["clear"]), recursive=bool(st["recursive"]),
                          hardlink=bool(st["hardlink"]), seed=seed, log=log, mutegroups=mutes,
                          match_key=match_key, pad_numbering=bool(st.get("padNumbering")),
@@ -551,6 +582,11 @@ def run_job(st):
                          warp_bpm=bool(st.get("warpBpm", True)), transpose_key=bool(st.get("transposeKey")),
                          pad_volume_db=clean_volume_db(st.get("padVolume")),
                          match_level=bool(st.get("matchLevel")), locked=clean_locks(st.get("locks")))
+        LAST.update(kits=kits or [], flat=bool(st.get("flatOutput")))
+        if st.get("mpcAuto") and kits:
+            mpc_send_job(st, kits, bool(st.get("flatOutput")), log)
+    except mpc_send.SendError as e:     # the kits are made; only the sending failed
+        JOB["error"] = e.text()
     except Exception as e:  # show any error in the interface
         JOB["error"] = f"{type(e).__name__}: {e}"
     JOB["done"] = True
@@ -792,6 +828,25 @@ class H(BaseHTTPRequestHandler):
                     cur.append({"name": f"Imported {len(cur) + 1}", "value": v, "ok": True})
             PAL_FILE.write_text(json.dumps(cur))
             return self.send({"palette": palette(), "found": len(vals)})
+        if self.path == "/api/mpc_test":
+            if data.get("lang") in kc.MSG:
+                kc.LANG = data["lang"]
+            try:
+                transport, sftp = mpc_send.connect(data.get("host"))
+                try:
+                    drives = mpc_send.list_drives(sftp)
+                finally:
+                    transport.close()
+                return self.send({"drives": drives})
+            except mpc_send.SendError as e:
+                return self.send({"error": e.text()})
+            except Exception as e:
+                return self.send({"error": f"{type(e).__name__}: {e}"})
+        if self.path == "/api/mpc_send":
+            if not JOB["done"]:
+                return self.send({"error": "busy"})
+            threading.Thread(target=run_send, args=(data,), daemon=True).start()
+            return self.send({"ok": True})
         if self.path == "/api/generate":
             if not JOB["done"]:
                 return self.send({"error": "busy"})
@@ -925,6 +980,14 @@ main{flex:1;display:flex;flex-wrap:wrap;gap:20px;padding:20px 28px;align-items:f
 .optbtn small{font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #go{min-height:56px;border:0;border-radius:14px;font-family:var(--display);font-size:17px;font-weight:700;gap:10px;background:var(--ac);color:var(--actext);box-shadow:0 10px 30px -10px var(--ac)}
 #go:hover:not(:disabled){filter:brightness(1.08)}
+.mpc{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:0 12px}
+.mpc summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:13px;font-weight:600}
+.mpc[open]{padding-bottom:12px}
+.mpcbody{display:flex;flex-direction:column;gap:12px}
+.mpc .hint{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
+.mpc .box input{flex:1 1 120px;min-width:0;min-height:30px;padding:0;border:0;background:transparent;color:var(--text);font:13px var(--mono);outline-offset:0}
+.mpc #mpcSend{width:100%}
+.mpc .field>input{min-height:40px;font-size:13px}
 .prog{display:flex;flex-direction:column;gap:8px}
 .track{height:6px;border-radius:3px;overflow:hidden;background:var(--panel2)}
 #bar{height:6px;width:0;border-radius:3px;background:var(--ac);transition:width .12s linear}
@@ -1032,6 +1095,17 @@ footer .end{margin-left:auto}
   <label><input type="checkbox" id="clear"><span data-i18n="chk_clear"></span></label>
   <label data-title="hint_hardlink"><input type="checkbox" id="hardlink"><span data-i18n="chk_hardlink"></span></label>
  </div>
+ <details class="mpc" id="mpcBox"><summary data-i18n="sec_mpc"></summary><div class="mpcbody">
+  <p class="hint" data-i18n="hint_mpc"></p>
+  <div class="field"><span class="fl" data-i18n="lbl_mpc_host"></span>
+   <div class="box"><input type="text" id="mpcHost" data-ph="ph_mpc_host" autocomplete="off" spellcheck="false"><button class="sm ghost" id="mpcTest" onclick="mpcTest()" data-i18n="btn_mpc_test"></button></div></div>
+  <div class="two">
+   <label class="field"><span class="fl" data-i18n="lbl_mpc_drive"></span><input type="text" id="mpcDrive" list="mpcDrives" autocomplete="off" spellcheck="false"><datalist id="mpcDrives"></datalist></label>
+   <label class="field"><span class="fl" data-i18n="lbl_mpc_dest"></span><input type="text" id="mpcDest" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <div class="chks"><label><input type="checkbox" id="mpcAuto"><span data-i18n="chk_mpc_auto"></span></label></div>
+  <button class="sm" id="mpcSend" onclick="mpcSend()" data-i18n="btn_mpc_send"></button></div>
+ </details>
  <button class="optbtn" onclick="openOpts()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span><b data-i18n="btn_options"></b><small id="optSum"></small></span></button>
  <button id="go" onclick="generate()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg><span id="goLbl"></span></button>
  <div class="prog"><div class="track"><div id="bar"></div></div><span id="genStatus" role="status"></span></div>
@@ -1078,7 +1152,7 @@ footer .end{margin-left:auto}
 <script>
 const TOKEN="__TOKEN__";
 const I18N={
-en:{hdr_sub:"by Wavethings · .xpm drum kit generator for MPC",chk_mix:"Mix: add the folder to the pad instead of replacing it",lbl_theme:"Theme",lbl_lang:"Language",st_ready:"Ready",folder_summary:"{0} folder(s) · {1} samples",foot_folders:"{0} folder(s)",foot_pads:"{0} pad(s) assigned",lcd_bank:"Bank {0} · {1}/16 pads",pad_empty:"Empty",pad_random:"one picked at random per kit",pad_aria:"Pad {0}: {1}. Click to assign the active folder",pad_group_aria:"Keyword group of pad {0} ({1})",choke_opt:"Choke {0}",choke_opt_none:"No choke",btn_go1:"Generate 1 kit",btn_goN:"Generate {0} kits",gen_progress:"Kit {0} of {1}",done_n:"✔ Done: {0} kit(s) in {1}",opt_remembered:"Remembered between sessions",remove_folder:"Remove {0}",kw_col_count:"Samples",btn_options:"Options…",btn_editgroups:"Edit keyword groups",btn_fill:"Whole bank → {0}",fill_none:"active folder",btn_preview:"Preview kit",btn_lockall:"Lock all",btn_unlockall:"Unlock all",title_preview:"Pick a sample for every assigned pad, like a generated kit would — then listen to it, pick another for one pad, or lock it",hint_preview:"“Preview kit” picks a sample for each pad. On a pad, the play button listens to it (a transposed sample plays pitched), the shuffle button picks another sample for that pad only, and the padlock locks it: a locked pad keeps that exact sample in every kit you generate, while the other pads stay random — handy to look for combinations around a few sounds. To export exactly the kit you hear, lock all pads and generate 1 kit.",hint_folders:"1) Add folders (⌘-click to pick several, or a parent folder to add all its subfolders) · 2) select one · 3) click the pads to assign it. The folder's color is applied to its pads on the MPC. “Pack” marks an unsorted pack: its pads pick a keyword group.",hint_pads:"Layout matches the MPC: pad 1 is bottom-left. Pads with several folders show diagonal stripes: for each kit one folder is picked at random (equal probability for all) and then a sample from it. The pad's color comes from its first folder. Shift+click does the opposite of “Mix”. Every pad has its own choke (mute group): pads with the same number cut each other off, e.g. closed and open hi-hat. A pad linked to a Pack folder shows a dropdown to pick a keyword group for it — leave it on “— whole pack —” to use every sample in the pack instead.",hint_warp:"Every loop gets Warp switched on, so it follows the project's tempo. A sample is a loop when its name or folder says “loop”, or when its pad uses a Loop keyword group. The tempo is taken from the name (“128bpm”, or a bare number like “DPT_A#_138_Bass_Loop” if it fits the loop's length); if there is none, it is estimated from the loop's length (whole 4/4 bars, 90–180 BPM). One-shots are never warped.",hint_longsamples:"Long samples are never cut: any sample longer than 300,000 frames (about 6.8 s at 44.1 kHz) gets its end marker set to its real end. This always happens, with or without Warp.",hint_hardlink:"Hard links make the kits take no extra space. They only work when the samples and the output folder are on the same drive and the drive supports them (not across drives, not on exFAT/FAT cards); otherwise the samples are copied and the log says why.",chk_hardlink:"Link samples instead of copying (same drive only)",hint_matchkey:"Reads the root note from file names (e.g. \"Bass_C1\", \"Synth_Dm\", \"Lead - F#3\") and, when a folder has that information, keeps every kit's samples in one key. Folders without a detected key (drums, for example) are never filtered. Detection is best-effort and may miss or misread some names; add {key} to the kit name to show each kit's key. Filterable folders show a ♪ badge.",hint_transpose:"Instead of skipping samples in other keys, they are pitched to the kit's key by the shortest way (−6 to +5 semitones). Only the root note in the file name counts: Bm to E is +5. The log lists each transposed pad. Drums are not touched.",key_badge:"♪ {0}/{1} tagged · {2}",
+en:{sec_mpc:"Send to the MPC (wifi)",hint_mpc:"Sends the kits over your network to the MPC's drive, with no need for controller mode. Needs MPC firmware 3.10.1 or later with Developer Mode on (Preferences › Enhancements; it is experimental, so use it only on a network you trust). Enter the MPC's IP address, press Test to see its drives, pick one and the folder to use. Nothing on the MPC is ever overwritten.",lbl_mpc_host:"MPC address",ph_mpc_host:"e.g. 192.168.1.50",btn_mpc_test:"Test connection",lbl_mpc_drive:"Drive",lbl_mpc_dest:"Folder on the drive",chk_mpc_auto:"Send automatically after generating",btn_mpc_send:"Send last kits to the MPC",mpc_testing:"Connecting to the MPC…",mpc_drives:"Connected. Drives: {0}",mpc_sending_msg:"Sending to the MPC…",mpc_progress:"Sending kit {0} of {1}",mpc_done:"✔ Sent to the MPC",need_mpc_host:"Enter the MPC's address first.",need_mpc_drive:"Choose the MPC drive first (press Test connection).",hdr_sub:"by Wavethings · .xpm drum kit generator for MPC",chk_mix:"Mix: add the folder to the pad instead of replacing it",lbl_theme:"Theme",lbl_lang:"Language",st_ready:"Ready",folder_summary:"{0} folder(s) · {1} samples",foot_folders:"{0} folder(s)",foot_pads:"{0} pad(s) assigned",lcd_bank:"Bank {0} · {1}/16 pads",pad_empty:"Empty",pad_random:"one picked at random per kit",pad_aria:"Pad {0}: {1}. Click to assign the active folder",pad_group_aria:"Keyword group of pad {0} ({1})",choke_opt:"Choke {0}",choke_opt_none:"No choke",btn_go1:"Generate 1 kit",btn_goN:"Generate {0} kits",gen_progress:"Kit {0} of {1}",done_n:"✔ Done: {0} kit(s) in {1}",opt_remembered:"Remembered between sessions",remove_folder:"Remove {0}",kw_col_count:"Samples",btn_options:"Options…",btn_editgroups:"Edit keyword groups",btn_fill:"Whole bank → {0}",fill_none:"active folder",btn_preview:"Preview kit",btn_lockall:"Lock all",btn_unlockall:"Unlock all",title_preview:"Pick a sample for every assigned pad, like a generated kit would — then listen to it, pick another for one pad, or lock it",hint_preview:"“Preview kit” picks a sample for each pad. On a pad, the play button listens to it (a transposed sample plays pitched), the shuffle button picks another sample for that pad only, and the padlock locks it: a locked pad keeps that exact sample in every kit you generate, while the other pads stay random — handy to look for combinations around a few sounds. To export exactly the kit you hear, lock all pads and generate 1 kit.",hint_folders:"1) Add folders (⌘-click to pick several, or a parent folder to add all its subfolders) · 2) select one · 3) click the pads to assign it. The folder's color is applied to its pads on the MPC. “Pack” marks an unsorted pack: its pads pick a keyword group.",hint_pads:"Layout matches the MPC: pad 1 is bottom-left. Pads with several folders show diagonal stripes: for each kit one folder is picked at random (equal probability for all) and then a sample from it. The pad's color comes from its first folder. Shift+click does the opposite of “Mix”. Every pad has its own choke (mute group): pads with the same number cut each other off, e.g. closed and open hi-hat. A pad linked to a Pack folder shows a dropdown to pick a keyword group for it — leave it on “— whole pack —” to use every sample in the pack instead.",hint_warp:"Every loop gets Warp switched on, so it follows the project's tempo. A sample is a loop when its name or folder says “loop”, or when its pad uses a Loop keyword group. The tempo is taken from the name (“128bpm”, or a bare number like “DPT_A#_138_Bass_Loop” if it fits the loop's length); if there is none, it is estimated from the loop's length (whole 4/4 bars, 90–180 BPM). One-shots are never warped.",hint_longsamples:"Long samples are never cut: any sample longer than 300,000 frames (about 6.8 s at 44.1 kHz) gets its end marker set to its real end. This always happens, with or without Warp.",hint_hardlink:"Hard links make the kits take no extra space. They only work when the samples and the output folder are on the same drive and the drive supports them (not across drives, not on exFAT/FAT cards); otherwise the samples are copied and the log says why.",chk_hardlink:"Link samples instead of copying (same drive only)",hint_matchkey:"Reads the root note from file names (e.g. \"Bass_C1\", \"Synth_Dm\", \"Lead - F#3\") and, when a folder has that information, keeps every kit's samples in one key. Folders without a detected key (drums, for example) are never filtered. Detection is best-effort and may miss or misread some names; add {key} to the kit name to show each kit's key. Filterable folders show a ♪ badge.",hint_transpose:"Instead of skipping samples in other keys, they are pitched to the kit's key by the shortest way (−6 to +5 semitones). Only the root note in the file name counts: Bm to E is +5. The log lists each transposed pad. Drums are not touched.",key_badge:"♪ {0}/{1} tagged · {2}",
  sec_presets:"Presets",btn_pload:"Load",btn_psave:"Save…",btn_pdel:"Delete",preset_none:"(no presets yet)",preset_choose:"Choose a preset…",
  hint_presets:"A preset remembers your folders, pad assignments, choke groups and colors. Folder paths are saved as they are on this computer.",
  preset_name:"Preset name:",preset_overwrite:"A preset called “{0}” already exists. Overwrite it?",preset_saved:"Preset “{0}” saved",
@@ -1136,7 +1210,7 @@ en:{hdr_sub:"by Wavethings · .xpm drum kit generator for MPC",chk_mix:"Mix: add
  copied:"Bank {0} copied to {1}",need_out:"Missing output folder",need_pads:"Assign a folder to at least one pad",generating:"Generating…",done:"✔ Done",
  busy:"A generation is already running",found:"{0} colors found in the file.",ask_path:"Full path:",ask_paths:"Folder paths separated by ;",
  "col.red_orange":"Red-orange","col.amber":"Amber","col.mustard":"Mustard","col.gold":"Gold","col.chartreuse":"Chartreuse","col.light_green":"Light green","col.spring":"Spring green","col.mint":"Mint","col.sky":"Sky blue","col.azure":"Azure","col.indigo":"Indigo","col.purple":"Purple","col.rose":"Rose","col.jade":"Jade","col.red":"Red","col.orange":"Orange","col.yellow":"Yellow","col.green":"Green","col.petrol":"Petrol blue","col.lime":"Lime","col.turquoise":"Turquoise","col.cyan":"Cyan","col.blue":"Blue","col.violet":"Violet","col.magenta":"Magenta","col.pink":"Pink","col.white":"White","col.grey":"Grey","col.imported":"Imported"},
-es:{hdr_sub:"by Wavethings · generador de kits .xpm para MPC",chk_mix:"Mezclar: añadir la carpeta al pad en vez de reemplazarla",lbl_theme:"Tema",lbl_lang:"Idioma",st_ready:"Preparado",folder_summary:"{0} carpeta(s) · {1} samples",foot_folders:"{0} carpeta(s)",foot_pads:"{0} pad(s) asignados",lcd_bank:"Banco {0} · {1}/16 pads",pad_empty:"Vacío",pad_random:"una al azar por kit",pad_aria:"Pad {0}: {1}. Pulsa para asignar la carpeta activa",pad_group_aria:"Grupo de palabras clave del pad {0} ({1})",choke_opt:"Choke {0}",choke_opt_none:"Sin choke",btn_go1:"Generar 1 kit",btn_goN:"Generar {0} kits",gen_progress:"Kit {0} de {1}",done_n:"✔ Terminado: {0} kit(s) en {1}",opt_remembered:"Se recuerdan entre sesiones",remove_folder:"Quitar {0}",kw_col_count:"Muestras",btn_options:"Opciones…",btn_editgroups:"Editar grupos de palabras clave",btn_fill:"Banco completo → {0}",fill_none:"carpeta activa",btn_preview:"Previsualizar kit",btn_lockall:"Bloquear todo",btn_unlockall:"Desbloquear todo",title_preview:"Elige una muestra para cada pad asignado, como haría un kit generado — y luego escúchala, elige otra para un pad o bloquéalo",hint_preview:"«Previsualizar kit» elige una muestra para cada pad. En cada pad, el botón de play la escucha (una muestra transpuesta suena ya cambiada de tono), el de barajar elige otra muestra solo para ese pad, y el candado lo bloquea: un pad bloqueado conserva exactamente esa muestra en todos los kits que generes, mientras los demás pads siguen al azar — ideal para buscar combinaciones alrededor de unos pocos sonidos. Para exportar justo el kit que oyes, bloquea todos los pads y genera 1 kit.",hint_folders:"1) Añade carpetas (⌘-clic para elegir varias, o una carpeta madre para añadir todas sus subcarpetas) · 2) selecciona una · 3) pulsa los pads para asignársela. El color de la carpeta se aplica a sus pads en la MPC. «Pack» marca un pack sin ordenar: sus pads eligen un grupo de palabras clave.",hint_pads:"Disposición igual que la MPC: el pad 1 es el de abajo a la izquierda. Los pads con varias carpetas se ven con franjas diagonales: en cada kit se elige una carpeta al azar (todas con la misma probabilidad) y una muestra de ella. El color del pad es el de su primera carpeta. Mayús+clic hace lo contrario de «Mezclar». Cada pad tiene su propio choke (grupo de silencio): los pads con el mismo número se cortan entre sí, p. ej. hi-hat cerrado y abierto. Un pad vinculado a una carpeta Pack muestra un desplegable para elegir su grupo de palabras clave — déjalo en «— todo el pack —» para usar todas las muestras del pack.",hint_warp:"Todos los loops reciben Warp activado, así siguen el tempo del proyecto. Un sample es un loop si su nombre o su carpeta dice «loop», o si su pad usa un grupo de palabras clave de Loop. El tempo se toma del nombre («128bpm», o un número suelto como «DPT_A#_138_Bass_Loop» si encaja con la duración del loop); si no hay, se estima por la duración del loop (compases de 4/4 enteros, 90–180 BPM). Los one-shots nunca llevan Warp.",hint_longsamples:"Los samples largos nunca se cortan: a todo sample de más de 300.000 frames (unos 6,8 s a 44,1 kHz) se le pone el marcador de final en su final real. Ocurre siempre, con o sin Warp.",hint_hardlink:"Los enlaces duros hacen que los kits no ocupen espacio extra. Solo funcionan si los samples y la carpeta de salida están en el mismo disco y este los admite (no entre discos distintos, ni en tarjetas exFAT/FAT); si no, se copian y el registro dice por qué.",chk_hardlink:"Enlazar samples en vez de copiar (solo en el mismo disco)",hint_matchkey:"Lee la nota raíz en el nombre del archivo (p. ej. \"Bass_C1\", \"Synth_Dm\", \"Lead - F#3\") y, cuando una carpeta tiene esa información, usa siempre la misma tonalidad dentro de cada kit. Las carpetas sin tonalidad detectada (batería, por ejemplo) nunca se filtran. La detección es aproximada y puede fallar con algunos nombres; añade {key} al nombre del kit para mostrar la tonalidad de cada kit. Las carpetas filtrables llevan una insignia ♪.",hint_transpose:"En vez de descartar los samples de otras tonalidades, se suben o bajan de tono a la del kit por el camino más corto (de −6 a +5 semitonos). Solo cuenta la nota raíz del nombre del archivo: Bm a E son +5. El registro lista cada pad transpuesto. Los drums no se tocan.",key_badge:"♪ {0}/{1} con tonalidad · {2}",
+es:{sec_mpc:"Enviar a la MPC (wifi)",hint_mpc:"Envía los kits por tu red al disco de la MPC, sin pasar por modo controlador. Requiere firmware 3.10.1 o superior con el Modo Desarrollador activado (Preferences › Enhancements; es experimental, úsalo solo en una red de confianza). Escribe la IP de la MPC, pulsa Probar para ver sus discos, elige uno y la carpeta. Nunca se sobrescribe nada de la MPC.",lbl_mpc_host:"Dirección de la MPC",ph_mpc_host:"p. ej. 192.168.1.50",btn_mpc_test:"Probar conexión",lbl_mpc_drive:"Disco",lbl_mpc_dest:"Carpeta en el disco",chk_mpc_auto:"Enviar automáticamente al generar",btn_mpc_send:"Enviar los últimos kits a la MPC",mpc_testing:"Conectando con la MPC…",mpc_drives:"Conectado. Discos: {0}",mpc_sending_msg:"Enviando a la MPC…",mpc_progress:"Enviando kit {0} de {1}",mpc_done:"✔ Enviado a la MPC",need_mpc_host:"Escribe primero la dirección de la MPC.",need_mpc_drive:"Elige primero el disco de la MPC (pulsa Probar conexión).",hdr_sub:"by Wavethings · generador de kits .xpm para MPC",chk_mix:"Mezclar: añadir la carpeta al pad en vez de reemplazarla",lbl_theme:"Tema",lbl_lang:"Idioma",st_ready:"Preparado",folder_summary:"{0} carpeta(s) · {1} samples",foot_folders:"{0} carpeta(s)",foot_pads:"{0} pad(s) asignados",lcd_bank:"Banco {0} · {1}/16 pads",pad_empty:"Vacío",pad_random:"una al azar por kit",pad_aria:"Pad {0}: {1}. Pulsa para asignar la carpeta activa",pad_group_aria:"Grupo de palabras clave del pad {0} ({1})",choke_opt:"Choke {0}",choke_opt_none:"Sin choke",btn_go1:"Generar 1 kit",btn_goN:"Generar {0} kits",gen_progress:"Kit {0} de {1}",done_n:"✔ Terminado: {0} kit(s) en {1}",opt_remembered:"Se recuerdan entre sesiones",remove_folder:"Quitar {0}",kw_col_count:"Muestras",btn_options:"Opciones…",btn_editgroups:"Editar grupos de palabras clave",btn_fill:"Banco completo → {0}",fill_none:"carpeta activa",btn_preview:"Previsualizar kit",btn_lockall:"Bloquear todo",btn_unlockall:"Desbloquear todo",title_preview:"Elige una muestra para cada pad asignado, como haría un kit generado — y luego escúchala, elige otra para un pad o bloquéalo",hint_preview:"«Previsualizar kit» elige una muestra para cada pad. En cada pad, el botón de play la escucha (una muestra transpuesta suena ya cambiada de tono), el de barajar elige otra muestra solo para ese pad, y el candado lo bloquea: un pad bloqueado conserva exactamente esa muestra en todos los kits que generes, mientras los demás pads siguen al azar — ideal para buscar combinaciones alrededor de unos pocos sonidos. Para exportar justo el kit que oyes, bloquea todos los pads y genera 1 kit.",hint_folders:"1) Añade carpetas (⌘-clic para elegir varias, o una carpeta madre para añadir todas sus subcarpetas) · 2) selecciona una · 3) pulsa los pads para asignársela. El color de la carpeta se aplica a sus pads en la MPC. «Pack» marca un pack sin ordenar: sus pads eligen un grupo de palabras clave.",hint_pads:"Disposición igual que la MPC: el pad 1 es el de abajo a la izquierda. Los pads con varias carpetas se ven con franjas diagonales: en cada kit se elige una carpeta al azar (todas con la misma probabilidad) y una muestra de ella. El color del pad es el de su primera carpeta. Mayús+clic hace lo contrario de «Mezclar». Cada pad tiene su propio choke (grupo de silencio): los pads con el mismo número se cortan entre sí, p. ej. hi-hat cerrado y abierto. Un pad vinculado a una carpeta Pack muestra un desplegable para elegir su grupo de palabras clave — déjalo en «— todo el pack —» para usar todas las muestras del pack.",hint_warp:"Todos los loops reciben Warp activado, así siguen el tempo del proyecto. Un sample es un loop si su nombre o su carpeta dice «loop», o si su pad usa un grupo de palabras clave de Loop. El tempo se toma del nombre («128bpm», o un número suelto como «DPT_A#_138_Bass_Loop» si encaja con la duración del loop); si no hay, se estima por la duración del loop (compases de 4/4 enteros, 90–180 BPM). Los one-shots nunca llevan Warp.",hint_longsamples:"Los samples largos nunca se cortan: a todo sample de más de 300.000 frames (unos 6,8 s a 44,1 kHz) se le pone el marcador de final en su final real. Ocurre siempre, con o sin Warp.",hint_hardlink:"Los enlaces duros hacen que los kits no ocupen espacio extra. Solo funcionan si los samples y la carpeta de salida están en el mismo disco y este los admite (no entre discos distintos, ni en tarjetas exFAT/FAT); si no, se copian y el registro dice por qué.",chk_hardlink:"Enlazar samples en vez de copiar (solo en el mismo disco)",hint_matchkey:"Lee la nota raíz en el nombre del archivo (p. ej. \"Bass_C1\", \"Synth_Dm\", \"Lead - F#3\") y, cuando una carpeta tiene esa información, usa siempre la misma tonalidad dentro de cada kit. Las carpetas sin tonalidad detectada (batería, por ejemplo) nunca se filtran. La detección es aproximada y puede fallar con algunos nombres; añade {key} al nombre del kit para mostrar la tonalidad de cada kit. Las carpetas filtrables llevan una insignia ♪.",hint_transpose:"En vez de descartar los samples de otras tonalidades, se suben o bajan de tono a la del kit por el camino más corto (de −6 a +5 semitonos). Solo cuenta la nota raíz del nombre del archivo: Bm a E son +5. El registro lista cada pad transpuesto. Los drums no se tocan.",key_badge:"♪ {0}/{1} con tonalidad · {2}",
  sec_presets:"Presets",btn_pload:"Cargar",btn_psave:"Guardar…",btn_pdel:"Borrar",preset_none:"(aún no hay presets)",preset_choose:"Elige un preset…",
  hint_presets:"Un preset recuerda tus carpetas, asignaciones de pads, grupos de choque y colores. Las rutas se guardan tal como están en este equipo.",
  preset_name:"Nombre del preset:",preset_overwrite:"Ya existe un preset llamado «{0}». ¿Sobrescribirlo?",preset_saved:"Preset «{0}» guardado",
@@ -1211,7 +1285,7 @@ function renderHeader(){
 function setTheme(k){S.theme=k;applyTheme();save()}
 function setLang(k){LANG=S.lang=k;$("msg").textContent="";applyStatic();render();save()}
 const colName=c=>{const m=/^Import(?:ed|ado) (\d+)$/.exec(c.name);return m?t("col.imported")+" "+m[1]:(I18N[LANG]["col."+c.name]||c.name)};
-const S={template:"",output:"",kits:10,name:"Kit {n:03d}",seed:"",recursive:true,clear:true,hardlink:false,mix:false,matchKey:"",padNumbering:false,flatOutput:false,lang:"",theme:"",preset:"",folders:[],padmap:{},padChoke:{},warpBpm:true,transposeKey:false,padVolume:0,matchLevel:false,locks:{},lockSig:{},preview:{},previewKey:null};
+const S={template:"",output:"",kits:10,name:"Kit {n:03d}",seed:"",recursive:true,clear:true,hardlink:false,mix:false,matchKey:"",padNumbering:false,flatOutput:false,lang:"",theme:"",preset:"",folders:[],padmap:{},padChoke:{},warpBpm:true,transposeKey:false,padVolume:0,matchLevel:false,mpcHost:"",mpcDrive:"",mpcDest:"Kits",mpcAuto:false,locks:{},lockSig:{},preview:{},previewKey:null};
 let PAL=[],PRESETS={},GROUPS={},GROUPNAMES=[],GROUPCOLORS={},active=null,bank=0,palFor=null,palType="folder",MAC=true,saveT=null,copyTarget="all";
 const $=id=>document.getElementById(id), BANKS="ABCDEFGH";
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -1568,6 +1642,8 @@ function render(){
   $("tpl").textContent=S.template||t("tpl_builtin");$("tpl").title=S.template||"";$("out").textContent=S.output||t("not_chosen");$("out").title=S.output||"";
   for(const k of["kits","name","seed"])if(document.activeElement!==$(k))$(k).value=S[k];
   for(const k of["recursive","clear","hardlink","mix","padNumbering","flatOutput","warpBpm","transposeKey","matchLevel"])$(k).checked=S[k];
+  for(const k of["mpcHost","mpcDrive","mpcDest"])if(document.activeElement!==$(k))$(k).value=S[k]||"";
+  $("mpcAuto").checked=!!S.mpcAuto;
   $("transposeRow").style.display=S.matchKey?"flex":"none";
   const ks=allKeys(),hasKeys=ks.length>0;
   $("matchKeyOn").checked=!!S.matchKey;$("matchKeyOn").disabled=!hasKeys&&!S.matchKey;
@@ -1584,6 +1660,31 @@ for(const k of["recursive","clear","hardlink","mix","padNumbering","flatOutput",
 $("padVolume").onchange=e=>{S.padVolume=+e.target.value;render();save()};
 $("matchKeyOn").onchange=e=>{S.matchKey=e.target.checked?"random":"";render();save()};
 $("matchKeySel").onchange=e=>{S.matchKey=e.target.value;save()};
+for(const k of["mpcHost","mpcDrive","mpcDest"])$(k).oninput=e=>{S[k]=e.target.value;save()};
+$("mpcAuto").onchange=e=>{S.mpcAuto=e.target.checked;save()};
+async function mpcTest(){
+  const m=$("msg"),g=$("genStatus");m.className=g.className="";
+  if(!S.mpcHost.trim()){m.className=g.className="err";m.textContent=g.textContent=t("need_mpc_host");return}
+  $("mpcTest").disabled=true;m.textContent=g.textContent=t("mpc_testing");
+  const r=await api("/api/mpc_test",{host:S.mpcHost,lang:LANG});$("mpcTest").disabled=false;
+  if(r.error){m.className=g.className="err";m.textContent=g.textContent=r.error;return}
+  $("mpcDrives").innerHTML=r.drives.map(d=>`<option value="${esc(d)}">`).join("");
+  if(!r.drives.includes(S.mpcDrive)){S.mpcDrive=r.drives[0];$("mpcDrive").value=S.mpcDrive;save()}
+  m.textContent=g.textContent=t("mpc_drives",r.drives.join(", "))}
+async function mpcSend(){
+  const m=$("msg"),g=$("genStatus");m.className=g.className="";
+  const fail=s=>{m.className=g.className="err";m.textContent=g.textContent=s};
+  if(!S.mpcHost.trim())return fail(t("need_mpc_host"));
+  if(!S.mpcDrive.trim())return fail(t("need_mpc_drive"));
+  busy=true;$("go").disabled=$("mpcSend").disabled=true;m.textContent=g.textContent=t("mpc_sending_msg");$("bar").style.width="0";$("log").style.display="block";
+  const r=await api("/api/mpc_send",{...S,lang:LANG});
+  if(r.error){busy=false;$("go").disabled=$("mpcSend").disabled=false;return fail(r.error==="busy"?t("busy"):r.error)}
+  const iv=setInterval(async()=>{const j=await api("/api/job");$("log").textContent=j.log.join("\n");$("log").scrollTop=1e9;
+    const p=j.progress;if(p)$("bar").style.width=(p[1]?p[0]*100/p[1]:0)+"%";
+    if(!j.done){if(p)m.textContent=g.textContent=t("mpc_progress",Math.min(p[1],p[0]+1),p[1]);return}
+    clearInterval(iv);busy=false;$("go").disabled=$("mpcSend").disabled=false;
+    if(j.error)return fail(j.error);
+    $("bar").style.width="100%";m.textContent=g.textContent=t("mpc_done")},400)}
 const KITLINE=/^\[.+\] \d+ pads (assigned|asignados)/;
 async function generate(){
   const m=$("msg"),g=$("genStatus");m.className=g.className="";
@@ -1591,16 +1692,18 @@ async function generate(){
   if(!S.output)return fail(t("need_out"));
   if(!Object.keys(S.padmap).length)return fail(t("need_pads"));
   busy=true;updGo();$("go").disabled=true;m.textContent=g.textContent=t("generating");$("bar").style.width="0";$("log").style.display="block";rescanAll();
+  if(S.mpcAuto&&!S.mpcHost.trim()){busy=false;$("go").disabled=false;updGo();return fail(t("need_mpc_host"))}
+  if(S.mpcAuto&&!S.mpcDrive.trim()){busy=false;$("go").disabled=false;updGo();return fail(t("need_mpc_drive"))}
   const r=await api("/api/generate",S);
   if(r.error){busy=false;$("go").disabled=false;updGo();return fail(r.error==="busy"?t("busy"):r.error)}
   const n=Math.max(1,parseInt(S.kits,10)||1),out=S.output;
   const iv=setInterval(async()=>{const j=await api("/api/job");$("log").textContent=j.log.join("\n");$("log").scrollTop=1e9;
     const d=Math.min(n,j.log.filter(l=>KITLINE.test(l)).length);
     $("bar").style.width=(j.done&&!j.error?100:d*100/n)+"%";
-    if(!j.done){m.textContent=g.textContent=t("generating")+" "+t("gen_progress",d,n);return}
+    if(!j.done){const p=j.progress;m.textContent=g.textContent=(p&&p[1]?t("mpc_progress",Math.min(p[1],p[0]+1),p[1]):t("generating")+" "+t("gen_progress",d,n));return}
     clearInterval(iv);busy=false;$("go").disabled=false;updGo();
     if(j.error)return fail(j.error);
-    m.textContent=g.textContent=t("done_n",n,out)},400)}
+    m.textContent=g.textContent=t("done_n",n,out)+(S.mpcAuto?" · "+t("mpc_done"):"")},400)}
 setInterval(()=>api("/api/ping"),5000);
 addEventListener("pagehide",()=>navigator.sendBeacon("/api/bye?t="+TOKEN));
 (async()=>{const r=await api("/api/state");PAL=r.palette;PRESETS=r.presets||{};GROUPS=r.keywordGroups||{};GROUPNAMES=Object.keys(GROUPS);GROUPCOLORS=r.groupColors||{};LAYOUTS=r.layouts||LAYOUTS;MAC=r.mac;if(r.state)Object.assign(S,r.state);for(const p in S.padmap)if(!Array.isArray(S.padmap[p]))S.padmap[p]=[S.padmap[p]];

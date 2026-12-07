@@ -29,7 +29,7 @@ T = {
 HERE = Path(__file__).resolve().parent
 APP_NAME = "Wavethings Kit Creator"
 APP = HERE / f"{APP_NAME}.app"
-FILES = ["mpc_kit_creator.py", "kit_creator_gui.py"]
+FILES = ["mpc_kit_creator.py", "mpc_send.py", "kit_creator_gui.py"]
 
 PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

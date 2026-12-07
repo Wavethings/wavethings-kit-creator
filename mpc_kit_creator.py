@@ -21,7 +21,7 @@ import argparse, filecmp, gzip, json, os, random, re, shutil, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-__version__ = "1.16.0"
+__version__ = "1.17.0"
 
 AUDIO_EXTS = {".wav", ".aif", ".aiff"}
 
@@ -316,6 +316,18 @@ MSG = {
                        "network shares). Copying those files instead.",
         "link_summary": "Samples: {linked} linked, {copied} copied.",
         "done": "\nDone: {n} kit(s) in {out}",
+        "mpc_sending": "Sending to the MPC: {drive} / {dest}",
+        "mpc_kit_sent": "  {name}: {files} files sent ({mb:.1f} MB)",
+        "mpc_kit_exists": "  {name}: already on the MPC, skipped",
+        "mpc_kit_clash": "  {name}: skipped, {file} is already on the MPC with different content",
+        "mpc_summary": "MPC: {sent} kit(s) sent, {skipped} skipped.",
+        "mpc_err_nolib": "Sending needs the paramiko package (pip install paramiko).",
+        "mpc_err_host": "Enter the MPC's IP address or name (see the MPC's network settings).",
+        "mpc_err_unreachable": "Can't reach the MPC ({why}). Check that it is on the same wifi and that Developer Mode is on.",
+        "mpc_err_auth": "The MPC refused the login. Check that Developer Mode is on (MPC 3.10.1 or later).",
+        "mpc_err_nodrive": "No drive found on the MPC. Check the drive name, or that the card/drive is mounted.",
+        "mpc_err_nokits": "There are no generated kits to send yet.",
+        "mpc_err_other": "Network error: {why}",
         "no_pads": "No pads assigned",
         "err_no_pads": "Pad assignments are missing (--pad or config file)",
         "err_choke": "Mute groups go from 1 to 32",
@@ -366,6 +378,18 @@ MSG = {
                        "ni carpetas de red). Se copian esos archivos.",
         "link_summary": "Samples: {linked} enlazados, {copied} copiados.",
         "done": "\nListo: {n} kit(s) en {out}",
+        "mpc_sending": "Enviando a la MPC: {drive} / {dest}",
+        "mpc_kit_sent": "  {name}: {files} archivos enviados ({mb:.1f} MB)",
+        "mpc_kit_exists": "  {name}: ya está en la MPC, omitido",
+        "mpc_kit_clash": "  {name}: omitido, {file} ya está en la MPC con otro contenido",
+        "mpc_summary": "MPC: {sent} kit(s) enviados, {skipped} omitidos.",
+        "mpc_err_nolib": "Para enviar hace falta el paquete paramiko (pip install paramiko).",
+        "mpc_err_host": "Escribe la IP o el nombre de la MPC (está en los ajustes de red de la MPC).",
+        "mpc_err_unreachable": "No se alcanza la MPC ({why}). Comprueba que está en el mismo wifi y con el Modo Desarrollador activado.",
+        "mpc_err_auth": "La MPC rechazó el acceso. Comprueba que el Modo Desarrollador está activado (MPC 3.10.1 o superior).",
+        "mpc_err_nodrive": "No se encontró el disco en la MPC. Revisa el nombre o que la tarjeta/disco esté montado.",
+        "mpc_err_nokits": "Todavía no hay kits generados para enviar.",
+        "mpc_err_other": "Error de red: {why}",
         "no_pads": "No hay pads asignados",
         "err_no_pads": "Faltan las asignaciones de pads (--pad o archivo de configuración)",
         "err_choke": "Los grupos de choque van de 1 a 32",
@@ -1299,6 +1323,7 @@ def generate_kits(template, out_root, n_kits, name_pat, pads, colors=None, clear
         return cand
 
     n = 0
+    created = []
     for _ in range(n_kits):
         n += 1
         target_key = None
@@ -1367,6 +1392,8 @@ def generate_kits(template, out_root, n_kits, name_pat, pads, colors=None, clear
         if colors is not None:
             xpm = set_pad_colors(xpm, colors, clear_others)
         (kit_dir / f"{name}.xpm").write_text(xpm, encoding="utf-8")
+        created.append({"name": name, "dir": kit_dir, "xpm": kit_dir / f"{name}.xpm",
+                        "files": [kit_dir / (stem + f.suffix.lower()) for f, stem in stems.items()]})
         if target_key:
             log(msg("kit_key", name=name, n=len(assignment), key=target_key))
         else:
@@ -1383,6 +1410,7 @@ def generate_kits(template, out_root, n_kits, name_pat, pads, colors=None, clear
     if hardlink:
         log(msg("link_summary", linked=link_stats["linked"], copied=link_stats["copied"]))
     log(msg("done", n=n_kits, out=out_root))
+    return created
 
 
 def main():

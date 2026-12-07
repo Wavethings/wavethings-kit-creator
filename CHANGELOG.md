@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.17.0] - 2026-11-25
+
+### Added
+- **Send kits to the MPC over wifi** (new "Send to the MPC" panel in the Output column), so the MPC no
+  longer has to be put in controller mode. The kits are uploaded over SFTP to a drive and folder of your
+  choice (for example a `Kits` folder on the internal drive or the SD card) and load from the MPC's
+  Browser like any other `.xpm`. Press "Test connection" to list the MPC's drives; the choice is
+  remembered. Send after generating, or tick "Send automatically after generating".
+  - Needs MPC firmware 3.10.1 or later with **Developer Mode** on (Preferences > Enhancements). It is an
+    experimental, official-but-unsupported mode: only use it on a network you trust.
+  - Needs the optional `paramiko` package (`pip install paramiko`; the standalone apps include it). The
+    rest of the app still needs nothing.
+  - Nothing on the MPC is ever overwritten: a kit that is already there is skipped, files are uploaded
+    under a temporary name and renamed when complete, and an interrupted kit is finished next time.
+  - Not tested on a real MPC yet: if "Test connection" lists the wrong folders, please report the MPC
+    model and firmware.
+- `generate_kits` now returns the list of kits it created.
+
 ## [1.16.0] - 2026-11-08
 
 ### Changed
