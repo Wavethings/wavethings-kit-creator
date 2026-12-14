@@ -21,7 +21,7 @@ import argparse, filecmp, gzip, json, os, random, re, shutil, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-__version__ = "1.17.0"
+__version__ = "1.18.0"
 
 AUDIO_EXTS = {".wav", ".aif", ".aiff"}
 

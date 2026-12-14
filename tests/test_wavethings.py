@@ -245,6 +245,22 @@ class Interface(unittest.TestCase):
         r = self.api("/api/presets", {"action": "delete", "name": "My Trance"})
         self.assertNotIn("My Trance", r["presets"])
 
+    def test_presets_remember_the_kit_options_and_older_ones_have_none(self):
+        base = {"folders": [], "padmap": {}}
+        opts = {"padVolume": -6, "matchLevel": True, "warpBpm": False, "matchKey": "random", "transposeKey": True,
+                "padNumbering": True, "flatOutput": False,
+                "output": "/x", "kits": 5, "name": "A", "mpcHost": "1.2.3.4", "hardlink": True,   # not stored
+                "padVolume2": 1}
+        r = self.api("/api/presets", {"action": "save", "name": "Logic", "preset": dict(base, options=opts)})
+        self.assertEqual(r["presets"]["Logic"]["options"],
+                         {"padVolume": -6, "matchLevel": True, "warpBpm": False, "matchKey": "random",
+                          "transposeKey": True, "padNumbering": True, "flatOutput": False})
+        self.assertEqual(gui.clean_preset(dict(base, options={"padVolume": 5, "padNumbering": "yes"}))["options"], {})
+        self.assertNotIn("options", gui.clean_preset(base))            # an older preset: loading it leaves the options alone
+        self.assertEqual(gui.clean_preset(dict(base, options="x")).get("options"), None)
+        for k in gui.PRESET_OPTION_KEYS:                                # the page saves and loads exactly these
+            self.assertIn(f'"{k}"', gui.PAGE.split("const PRESET_OPTS=")[1].split("]")[0])
+
     def test_presets_reject_invalid_requests(self):
         for body in ({"action": "save", "name": "", "preset": {"folders": [], "padmap": {}}},
                      {"action": "save", "name": "x", "preset": {"folders": "no", "padmap": {}}},

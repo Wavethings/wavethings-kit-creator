@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] - 2026-12-14
+
+### Changed
+- **Presets now remember the kit options** along with the folders, pad assignments and chokes: volume (dB),
+  level matching, Warp, key matching and transpose, sample numbering and one folder per kit. This makes it
+  easy to keep, for example, a preset for Logic's Drum Machine Designer (numbered samples, one folder per
+  kit). Not stored, because they depend on the computer or the day: output folder, number of kits, kit
+  names and the MPC address. Presets saved before 1.18.0 have no options, so loading one leaves your
+  current options as they are.
+
 ## [1.17.0] - 2026-11-25
 
 ### Added
