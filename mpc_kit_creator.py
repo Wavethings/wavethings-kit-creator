@@ -21,7 +21,7 @@ import argparse, filecmp, gzip, json, os, random, re, shutil, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-__version__ = "1.18.0"
+__version__ = "1.19.0"
 
 AUDIO_EXTS = {".wav", ".aif", ".aiff"}
 
@@ -1234,6 +1234,25 @@ def prepare_sources(pads, recursive, match_key, log=lambda m: None):
             "tonal_folders": tonal_folders, "available_keys": available_keys, "match_key": match_key}
 
 
+DEFAULT_KIT_NAME = "Kit {n:03d}"
+
+
+def kit_name(pattern, n, key="", single=False):
+    """The name of kit number n. The pattern may use {n} (with any format, e.g. {n:03d}) and {key};
+    a pattern with no {n} still gives every kit its own name, because the number is added at the
+    end ("Trance" -> "Trance 001", "Trance 002", ...). Text the formatter can't read (a stray
+    brace, an unknown {word}) is taken literally rather than failing. With single=True (one kit
+    was asked for) kit 1 is used as written when the pattern has no {n}; later ones are numbered."""
+    pattern = (pattern or "").strip() or DEFAULT_KIT_NAME
+    try:
+        pattern.format(n=1, key="")
+    except (KeyError, IndexError, ValueError):
+        pattern = pattern.replace("{", "{{").replace("}", "}}")
+    if not (single and n == 1) and pattern.format(n=1, key=key or "") == pattern.format(n=2, key=key or ""):
+        pattern += " {n:03d}"
+    return pattern.format(n=n, key=key or "").strip()
+
+
 def generate_kits(template, out_root, n_kits, name_pat, pads, colors=None, clear_others=True,
                   recursive=True, hardlink=False, seed=None, log=print, mutegroups=None,
                   match_key=None, pad_numbering=False, flat_output=False,
@@ -1330,11 +1349,11 @@ def generate_kits(template, out_root, n_kits, name_pat, pads, colors=None, clear
         if match_key:
             target_key = (rng.choice(available_keys) if match_key is True or match_key == "random"
                          else match_key)
-        name = name_pat.format(n=n, key=target_key or "")
+        name = kit_name(name_pat, n, target_key or "", single=(n_kits == 1 and n == 1))
         while ((out_root / f"{name}.xpm") if flat_output else (out_root / name)).exists():
             # never overwrite existing kits
             n += 1
-            name = name_pat.format(n=n, key=target_key or "")
+            name = kit_name(name_pat, n, target_key or "")
         fallback_pads = [] if (target_key or any_keywords) else None
         unmatched_pads = [] if any_keywords else None
         tonal_pads = set()
@@ -1454,7 +1473,7 @@ def main():
     template_path = a.template or cfg.get("template")
     output = a.output or cfg.get("output", "kits")
     n_kits = a.kits or cfg.get("kits", 1)
-    name_pat = a.name or cfg.get("name", "Kit {n:03d}")
+    name_pat = a.name or cfg.get("name", DEFAULT_KIT_NAME)
     recursive = not a.no_recursive and cfg.get("recursive", True)
     clear_others = not a.keep_others and cfg.get("clear_unassigned", True)
     hardlink = a.hardlink or cfg.get("hardlink", False)

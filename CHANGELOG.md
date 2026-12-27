@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. Format based on
 [Keep a Changelog](https://keepachangelog.com/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.19.0] - 2026-12-27
+
+### Added
+- **Drag a pad onto another to move it.** If the other pad already has something, the two swap places.
+  Everything that belongs to a pad goes with it: its folders, keywords, choke, lock and listened sample.
+  Dropping a pad on a bank tab sends it to the same position in that bank.
+
+### Fixed
+- **A kit name with no number now numbers the kits by itself.** Typing just "Trance" in the Name box used to
+  give every kit the same name, so only one was made (and a second run could get stuck). Now you get
+  `Trance 001`, `Trance 002`, ... without any symbol. One kit keeps its name exactly as typed, and if it
+  already exists the number is added so nothing is overwritten. An empty name or one with stray braces no
+  longer fails. The Name box shows an example.
+- `Compilar en Mac.command` failed at the signing step when the project was inside Documents (macOS adds
+  Finder attributes that `codesign` refuses). It now clears them before signing and checks the signature.
+
 ## [1.18.0] - 2026-12-14
 
 ### Changed

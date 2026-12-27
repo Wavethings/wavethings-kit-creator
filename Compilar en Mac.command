@@ -47,9 +47,14 @@ APP="build-mac/dist/Wavethings Kit Creator.app"
 "$APP/Contents/MacOS/Wavethings Kit Creator" --selftest >> "$LOG" 2>&1 || fail "La app compilada no arranca bien."
 
 say "Firmando para este Mac"
+# Documents/iCloud añaden atributos de Finder a los archivos y codesign no firma con ellos: se limpian antes
+APP="build-mac/dist/Wavethings Kit Creator.app"
+run xattr -cr "$APP" || fail "No se pudieron limpiar los atributos de la app."
 run codesign --force --deep --sign - "$APP" || fail "Falló la firma."
 rm -rf "App/Wavethings Kit Creator.app"
-cp -R "$APP" App/ || fail "No se pudo copiar la app a la carpeta App."
+run ditto --noextattr --norsrc --noqtn "$APP" "App/Wavethings Kit Creator.app" || fail "No se pudo copiar la app a la carpeta App."
+run xattr -cr "App/Wavethings Kit Creator.app"
+run codesign --verify --deep --strict "App/Wavethings Kit Creator.app" || fail "La firma de la app copiada no es válida."
 
 say "Listo: App/Wavethings Kit Creator.app"
 open App

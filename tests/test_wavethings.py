@@ -1001,6 +1001,48 @@ class FakeSFTP:
         os.replace(self._p(a), self._p(b))
 
 
+class KitNames(unittest.TestCase):
+    def test_a_name_without_a_number_is_numbered_automatically(self):
+        self.assertEqual([kc.kit_name("Trance", n) for n in (1, 2, 12)], ["Trance 001", "Trance 002", "Trance 012"])
+        self.assertEqual(kc.kit_name("  My Kit ", 3), "My Kit 003")
+
+    def test_a_single_kit_keeps_its_name_as_written(self):
+        self.assertEqual(kc.kit_name("Trance", 1, single=True), "Trance")
+        self.assertEqual(kc.kit_name("Trance", 2, single=True), "Trance 002")
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "s").mkdir()
+        (tmp / "s" / "a.wav").write_bytes(b"x" * 10)
+        for _ in range(2):                              # the second run does not overwrite the first
+            kc.generate_kits(kc.default_template(), tmp / "o", 1, "Trance", {1: [tmp / "s"]}, log=lambda *_: None)
+        self.assertEqual(sorted(p.name for p in (tmp / "o").iterdir()), ["Trance", "Trance 002"])
+
+    def test_patterns_with_a_number_are_left_alone(self):
+        self.assertEqual(kc.kit_name("Kit {n:03d}", 7), "Kit 007")
+        self.assertEqual(kc.kit_name("Drums {n}", 7), "Drums 7")
+        self.assertEqual(kc.kit_name("{key} {n:02d}", 4, "Am"), "Am 04")
+
+    def test_empty_and_unreadable_names_do_not_fail(self):
+        self.assertEqual(kc.kit_name("", 2), "Kit 002")
+        self.assertEqual(kc.kit_name(None, 2), "Kit 002")
+        self.assertEqual(kc.kit_name("Kit {oops}", 2), "Kit {oops} 002")
+        self.assertEqual(kc.kit_name("A } B {", 1), "A } B { 001")
+        self.assertEqual(kc.kit_name("{key}", 5, "Am"), "Am 005")          # a key alone repeats, so the number is added
+
+    def test_generation_with_a_plain_name_makes_all_the_kits(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = tmp / "s"
+        src.mkdir()
+        for i in range(3):
+            (src / f"K{i}.wav").write_bytes(b"x" * 10)
+        out = tmp / "o"
+        for _ in range(2):                                              # a second run must not stop or overwrite
+            kits = kc.generate_kits(kc.default_template(), out, 3, "Trance", {1: [src]}, log=lambda *_: None, seed=1)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), [f"Trance {i:03d}" for i in range(1, 7)])
+        self.assertEqual(len(kits), 3)
+
+
 class SendToMpc(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -2015,6 +2057,29 @@ class InterfaceDesign(unittest.TestCase):
               + fn + "migrateChoke();console.log(JSON.stringify([S.padChoke,S.folders.map(f=>f.mute)]))")
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [{"1": 2, "2": 2, "5": 9}, [None, None, None]])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_dragging_a_pad_moves_or_swaps_everything_that_belongs_to_it(self):
+        fn = re.search(r"function swapPads\(a,b\)\{.*?render\(\);save\(\)\}\n", self.script, re.S).group(0)
+        js = ("let audioPad=null;const stopAudio=()=>{};const render=()=>{};const save=()=>{};const t=(k,...a)=>k+a.join();"
+              "const $=()=>({});const padSig=n=>JSON.stringify(S.padmap[n]||[]);"
+              "const S={padmap:{1:['a'],2:['b']},padChoke:{1:5},locks:{1:'k.wav'},lockSig:{1:'[\"a\"]'},"
+              "preview:{1:{path:'k.wav',sig:'[\"a\"]'}}};"
+              + fn + "swapPads(1,2);const x=JSON.stringify(S);swapPads(2,7);swapPads(9,3);swapPads(7,7);"
+              "console.log(JSON.stringify([JSON.parse(x),S]))")
+        swapped, moved = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(swapped["padmap"], {"1": ["b"], "2": ["a"]})            # two pads with data swap
+        self.assertEqual(swapped["padChoke"], {"2": 5})                          # the choke goes with its pad
+        self.assertEqual(swapped["locks"], {"2": "k.wav"})
+        self.assertEqual(swapped["lockSig"], {"2": '["a"]'})                    # and so does the lock, still valid there
+        self.assertEqual(swapped["preview"], {"2": {"path": "k.wav", "sig": '["a"]'}})
+        self.assertEqual(moved["padmap"], {"1": ["b"], "7": ["a"]})              # onto an empty pad it moves
+        self.assertEqual(moved["padChoke"], {"7": 5})                            # an empty source or the same pad do nothing
+
+    def test_pads_with_data_can_be_dragged(self):
+        self.assertIn('draggable="true"', self.html + self.script)
+        for k in ("drag_hint", "pads_swapped", "pad_moved"):
+            self.assertIn(k + ":", self.script)
 
 
 if __name__ == "__main__":
